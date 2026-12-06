@@ -1099,86 +1099,80 @@ function renderTransactions(){
   }).join('');
 }
 
-/* ============ ADS (Monetag) ============ */
-/* ============ ADS (Monetag — Earn.html pattern) ============ */
-let _sdkLoaded=false,_sdkLoading=false,_sdkCallbacks=[];
-let _autoAdInterval=null;
+/* ============ ADS (Adsgram) ============ */
+let _adsgramLoaded=false,_adsgramLoading=false,_adsgramCallbacks=[];
+const _adsgramControllers={};
 
-function loadMonetagSDK(zoneId, cb){
-  if(_sdkLoaded){cb();return;}
-  _sdkCallbacks.push(cb);
-  if(_sdkLoading)return;
-  _sdkLoading=true;
-  // Remove any previous SDK script to avoid duplicate
-  const prev=document.querySelector('script[data-zone="'+zoneId+'"]');
-  if(prev)prev.remove();
+function loadAdsgramSDK(cb){
+  if(window.Adsgram){_adsgramLoaded=true;cb(null);return;}
+  _adsgramCallbacks.push(cb);
+  if(_adsgramLoading)return;
+  _adsgramLoading=true;
   const s=document.createElement('script');
-  s.src='//libtl.com/sdk.js';
-  s.setAttribute('data-zone', String(zoneId));
-  s.setAttribute('data-sdk','show_'+zoneId);
-  s.setAttribute('data-cfasync','false');
+  s.src='https://sad.adsgram.ai/js/sad.min.js';
   s.async=true;
   s.onload=()=>{
-    _sdkLoaded=true;_sdkLoading=false;
-    _sdkCallbacks.forEach(fn=>fn());
-    _sdkCallbacks=[];
+    _adsgramLoaded=true;_adsgramLoading=false;
+    const list=_adsgramCallbacks;_adsgramCallbacks=[];
+    list.forEach(fn=>fn(null));
   };
   s.onerror=()=>{
-    console.warn('Monetag SDK load failed');
-    _sdkLoading=false;
-    _sdkCallbacks.forEach(()=>setTimeout(creditAdEarning,3000));
-    _sdkCallbacks=[];
+    console.warn('Adsgram SDK load failed');
+    _adsgramLoading=false;
+    const list=_adsgramCallbacks;_adsgramCallbacks=[];
+    list.forEach(fn=>fn(new Error('sdk-load-failed')));
   };
   document.head.appendChild(s);
+}
+
+function getAdsgramController(blockId){
+  if(!_adsgramControllers[blockId]){
+    _adsgramControllers[blockId]=window.Adsgram.init({blockId:blockId});
+  }
+  return _adsgramControllers[blockId];
+}
+
+function resetAdBtn(){
+  const btn=$('watchAdBtn');
+  if(btn){btn.disabled=false;btn.innerHTML='<i class="ph-duotone ph-play-circle"></i> বিজ্ঞাপন দেখুন';}
 }
 
 function watchAd(){
   const today=getBDDate();
   const todayAds=currentUser.lastAdDate===today?(currentUser.todayAds||0):0;
   const lim=parseInt(appSettings.dailyLimit||10);
-  const zoneId=String(appSettings.monetagZoneId||'11148173');
+  const blockId=String(appSettings.adsgramBlockId||'').trim();
   if(todayAds>=lim){showToast('আজকের সীমা পূর্ণ হয়েছে','warn');return;}
+  if(!blockId){showToast('বিজ্ঞাপন এখনো সেটআপ করা হয়নি','warn');return;}
 
   const btn=$('watchAdBtn');
-  btn.disabled=true;
-  btn.innerHTML='<i class="ph-duotone ph-spinner-gap"></i> লোড হচ্ছে...';
+  if(btn){
+    btn.disabled=true;
+    btn.innerHTML='<i class="ph-duotone ph-spinner-gap"></i> লোড হচ্ছে...';
+  }
 
-  loadMonetagSDK(zoneId, ()=>{
-    const showFn=window['show_'+zoneId];
-    if(typeof showFn==='function'){
-      // Earn.html pattern: call showFn(), handle Promise
-      try{
-        const result=showFn();
-        if(result && typeof result.then==='function'){
-          result
-            .then(()=>creditAdEarning())
-            .catch(err=>{
-              console.warn('Ad dismissed/error:',err);
-              creditAdEarning(); // still credit on dismiss
-            });
-        } else {
-          // No Promise returned — timer fallback
-          window._adTimer=setTimeout(creditAdEarning,8000);
-        }
-      }catch(e){
-        console.warn('Ad show error:',e);
-        setTimeout(creditAdEarning,5000);
-      }
-    } else {
-      // SDK loaded but function not ready yet — retry once
-      setTimeout(()=>{
-        const fn=window['show_'+zoneId];
-        if(typeof fn==='function'){
-          const r=fn();
-          if(r&&typeof r.then==='function'){
-            r.then(()=>creditAdEarning()).catch(()=>creditAdEarning());
-          }else{setTimeout(creditAdEarning,8000);}
-        }else{
-          // Final fallback
-          setTimeout(creditAdEarning,5000);
-        }
-      },1500);
+  loadAdsgramSDK(err=>{
+    if(err||!window.Adsgram){
+      showToast('বিজ্ঞাপন লোড হয়নি, আবার চেষ্টা করুন','warn');
+      resetAdBtn();
+      return;
     }
+    let ctrl;
+    try{
+      ctrl=getAdsgramController(blockId);
+    }catch(e){
+      console.warn('Adsgram init error:',e);
+      showToast('বিজ্ঞাপন শুরু করা যায়নি','warn');
+      resetAdBtn();
+      return;
+    }
+    ctrl.show()
+      .then(()=>creditAdEarning())
+      .catch(e=>{
+        console.warn('Adsgram ad not completed:',e);
+        showToast('বিজ্ঞাপনটি সম্পূর্ণ দেখা হয়নি','warn');
+        resetAdBtn();
+      });
   });
 }
 
@@ -1200,7 +1194,7 @@ async function creditAdEarning(){
     return u;
   });
   if(credited){
-    fs.collection('transactions').add({userId:uid,type:'ad',amount:earn,adNetwork:'monetag',timestamp:firebase.firestore.FieldValue.serverTimestamp()}).catch(()=>{});
+    fs.collection('transactions').add({userId:uid,type:'ad',amount:earn,adNetwork:'adsgram',timestamp:firebase.firestore.FieldValue.serverTimestamp()}).catch(()=>{});
     showToast(`+$${earn.toFixed(4)} বিজ্ঞাপন বোনাস!`,'success');
   }
   renderAdSection();
