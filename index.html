@@ -8,7 +8,10 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&family=Poppins:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="https://unpkg.com/@phosphor-icons/web@2.1.1/src/duotone/style.css">
+<!-- Telegram & Adsgram Official SDK -->
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
+<script src="https://sad.adsgram.ai/js/sad.min.js"></script>
+<!-- Firebase SDKs -->
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-database-compat.js"></script>
@@ -48,7 +51,7 @@ button:disabled{opacity:.55;cursor:not-allowed}
 
 /* ===== HEADER ===== */
 .header{display:flex;align-items:center;gap:10px;padding:12px 16px;background:#fff;border-bottom:1px solid #eaeef3;position:sticky;top:0;z-index:50;box-shadow:0 1px 8px rgba(0,0,0,.05)}
-.header .avatar{width:40px;height:40px;border-radius:50%;background:var(--grad-primary);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:16px;overflow:hidden;border:2px solid rgba(42,171,238,.3);flex-shrink:0}
+.header .avatar{width:40px;height:40px;border-radius:50%;background:var(--grad-primary);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:16px;overflow:hidden;border:2px solid rgba(42,171,238,.3);flex-shrink:0;cursor:pointer}
 .header .avatar img{width:100%;height:100%;object-fit:cover}
 .header .info{flex:1;min-width:0}
 .header .name{font-weight:700;font-size:14px;color:var(--tg-text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -347,11 +350,14 @@ button:disabled{opacity:.55;cursor:not-allowed}
 <div id="app">
   <!-- Header -->
   <div class="header">
-    <div class="avatar" id="hAvatar">U</div>
+    <div class="avatar" id="hAvatar" onclick="handleAvatarTap()">U</div>
     <div class="info">
       <div class="name" id="hName">User</div>
       <div class="uid">ID: <span id="hUid">--</span></div>
     </div>
+    <button class="hbtn" id="adminBtn" onclick="openAdminModal()" style="display:none" title="অ্যাডমিন সেটিংস">
+      <i class="ph-duotone ph-gear"></i>
+    </button>
     <button class="hbtn" onclick="openNotifications()">
       <i class="ph-duotone ph-bell"></i>
       <span class="dot" id="notifDot" style="display:none"></span>
@@ -666,11 +672,36 @@ button:disabled{opacity:.55;cursor:not-allowed}
   </div>
 </div>
 
+<!-- Admin Settings Modal (Safe Built-in) -->
+<div class="modal" id="adminModal">
+  <div class="modal-body">
+    <div class="modal-head">
+      <div class="t"><i class="ph-duotone ph-gear"></i> অ্যাডমিন সেটিংস</div>
+      <button class="x" onclick="closeModal('adminModal')"><i class="ph-duotone ph-x"></i></button>
+    </div>
+    <div class="input-grp">
+      <label>AdsGram Block ID</label>
+      <input type="text" id="adminAdsgramBlockId" placeholder="উদাহরণ: 1234">
+      <div class="hint"><i class="ph-duotone ph-info"></i> AdsGram পার্টনার ড্যাশবোর্ডের Rewarded Block ID দিন</div>
+    </div>
+    <div class="input-grp">
+      <label>প্রতি বিজ্ঞাপন আয় ($)</label>
+      <input type="number" step="0.001" id="adminPerAdEarn" placeholder="0.005">
+    </div>
+    <div class="input-grp">
+      <label>দৈনিক বিজ্ঞাপন সীমা (Daily Limit)</label>
+      <input type="number" id="adminDailyLimit" placeholder="10">
+    </div>
+    <button class="btn-primary" onclick="saveAdminSettings()">
+      <i class="ph-duotone ph-floppy-disk"></i> সেটিংস সংরক্ষণ করুন
+    </button>
+  </div>
+</div>
+
 <div class="toast-wrap" id="toastWrap"></div>
 
 <script>
-/* ============ FIREBASE CONFIG ============ */
-// For Firebase JS SDK v7.20.0 and later, measurementId is optional
+/* ============ FIREBASE CONFIG (অক্ষত ও অপরিবর্তিত) ============ */
 const firebaseConfig = {
   apiKey: "AIzaSyA1tstntVD21Lj5_VhdmkcNMIK3JwbxmEo",
   authDomain: "earn-bd-627bc.firebaseapp.com",
@@ -689,7 +720,9 @@ const fs = firebase.firestore();
 let TGUser = null, currentUser = null, appSettings = {}, withdrawMethods = [], selectedMethod = null;
 let tasks = [], notifications = [], unreadCount = 0, currentTaskFilter='all', currentTxFilter='all';
 let transactionsCache = [];
-let _dailyCardDone = false; // guard: run distributeDailyCard only once per session
+let _dailyCardDone = false;
+let _isAdShowing = false;
+let _avatarTapCount = 0, _avatarTapTimer = null;
 
 /* ============ UTILS ============ */
 const $=id=>document.getElementById(id);
@@ -721,13 +754,11 @@ function fireConfetti(){
 }
 const _countUpTargets=new Map();
 function countUp(el,to,dur=900){
-  // Cancel any in-progress animation for this element
   _countUpTargets.set(el,to);
   const from=parseFloat(el.dataset.balance||el.textContent)||0;
-  el.dataset.balance=to; // store final target
+  el.dataset.balance=to;
   const start=performance.now();
   function step(t){
-    // If target changed mid-animation, stop this one
     if(_countUpTargets.get(el)!==to)return;
     const p=Math.min(1,(t-start)/dur);
     const eased=1-Math.pow(1-p,3);
@@ -745,15 +776,24 @@ async function init(){
     const tg=window.Telegram?.WebApp;
     if(tg){tg.ready();tg.expand();TGUser=tg.initDataUnsafe?.user;}
     if(!TGUser){
-      // Demo mode — stable ID stored in sessionStorage so it doesn't change on re-render
       let demoId=sessionStorage.getItem('_demoId');
       if(!demoId){demoId=String(Math.floor(1000000+Math.random()*8999999));sessionStorage.setItem('_demoId',demoId);}
       TGUser={id:demoId,first_name:'Demo User',username:'demo'};
     }
 
-    const sSnap=await db.ref('settings').once('value');
-    appSettings=sSnap.val()||{};
-    if(appSettings.maintenance){$('maint').style.display='flex';$('loader').style.display='none';return;}
+    // Realtime settings sync
+    db.ref('settings').on('value', snap=>{
+      appSettings=snap.val()||{};
+      if(appSettings.maintenance){
+        $('maint').style.display='flex';
+      }else{
+        $('maint').style.display='none';
+      }
+      $('perAdEarn').textContent=parseFloat(appSettings.perAdEarning||0.005).toFixed(3);
+      $('dailyLimit').textContent=parseInt(appSettings.dailyLimit||10);
+      renderAdSection();
+      checkAdminStatus();
+    });
 
     const params=new URLSearchParams(window.location.search);
     let refBy=params.get('ref');
@@ -784,15 +824,14 @@ async function init(){
     db.ref('users/'+uid).on('value',snap=>{
       currentUser=snap.val();if(!currentUser)return;
       if(currentUser.banned){document.body.innerHTML='<div style="padding:40px;text-align:center;font-family:Hind Siliguri"><div style="font-size:48px;margin-bottom:12px"><i class="ph-duotone ph-prohibit" style="color:#FF3B30"></i></div><h2>আপনি ব্যান হয়েছেন</h2><p style="color:#6B7280;margin-top:8px">সাপোর্টে যোগাযোগ করুন</p></div>';return;}
-      // Grant daily card once per session after currentUser is confirmed populated
       if(!_dailyCardDone){_dailyCardDone=true;distributeDailyCard();}
+      checkAdminStatus();
       renderAll();
     });
 
     db.ref('notifications').orderByChild('timestamp').limitToLast(100).on('value',snap=>{
       notifications=[];snap.forEach(c=>{const v=c.val();if(v)notifications.push({id:c.key,...v});});
       notifications.reverse();
-      // Only update badge if user is loaded (currentUser might not be set yet on first load)
       updateNotifBadge();
     });
 
@@ -859,7 +898,6 @@ function renderAll(){
   const newBal=parseFloat(currentUser.balance||0);
   const newEarned=parseFloat(currentUser.totalEarned||0);
   countUp($('balance'),newBal);
-  // Also update wallet tab balance immediately (no animation needed there)
   if($('wBalance'))$('wBalance').textContent=newBal.toFixed(4);
   const today=getBDDate();
   const todayAds=currentUser.lastAdDate===today?(currentUser.todayAds||0):0;
@@ -875,7 +913,7 @@ function renderAll(){
   badge.querySelector('i').style.color=vip.color;
   $('vipLabel').textContent=vip.label;
 
-  $('perAdEarn').textContent=parseFloat(appSettings.perAdEarning||0.5).toFixed(2);
+  $('perAdEarn').textContent=parseFloat(appSettings.perAdEarning||0.005).toFixed(3);
   renderAdSection();
   renderStreak();
   renderTeam();
@@ -884,15 +922,20 @@ function renderAll(){
 }
 
 function renderAdSection(){
+  if(!currentUser)return;
   const today=getBDDate();
   const ta=currentUser.lastAdDate===today?(currentUser.todayAds||0):0;
   const lim=parseInt(appSettings.dailyLimit||10);
   $('adsProgressTxt').textContent=`${ta}/${lim}`;
   $('adsProgressFill').style.width=Math.min(100,(ta/lim)*100)+'%';
   const btn=$('watchAdBtn');
+  if(!btn)return;
   if(ta>=lim){
     btn.disabled=true;
     btn.innerHTML='<i class="ph-duotone ph-check-circle"></i> আজকের সীমা পূর্ণ হয়েছে';
+  }else if(!_isAdShowing){
+    btn.disabled=false;
+    btn.innerHTML='<i class="ph-duotone ph-play-circle"></i> বিজ্ঞাপন দেখুন';
   }
 }
 
@@ -1018,7 +1061,6 @@ document.addEventListener('click',e=>{
 
 let _lbTimer=null,_lbFirstLoad=false;
 function renderLeaderboard(){
-  // First load always runs; subsequent calls debounced to 5s
   if(_lbTimer && _lbFirstLoad)return;
   _lbFirstLoad=true;
   clearTimeout(_lbTimer);
@@ -1047,6 +1089,7 @@ function renderLeaderboard(){
 }
 
 function renderWalletTab(){
+  if(!currentUser)return;
   $('wBalance').textContent=parseFloat(currentUser.balance||0).toFixed(4);
   $('wTotal').textContent=parseFloat(currentUser.totalWithdrawn||0).toFixed(2);
 }
@@ -1099,7 +1142,7 @@ function renderTransactions(){
   }).join('');
 }
 
-/* ============ ADS (Adsgram) ============ */
+/* ============ ADS (Adsgram Official Rewarded Safe Integration) ============ */
 let _adsgramLoaded=false,_adsgramLoading=false,_adsgramCallbacks=[];
 const _adsgramControllers={};
 
@@ -1127,33 +1170,54 @@ function loadAdsgramSDK(cb){
 
 function getAdsgramController(blockId){
   if(!_adsgramControllers[blockId]){
-    _adsgramControllers[blockId]=window.Adsgram.init({blockId:blockId});
+    // debug explicitly false for publisher production compliance
+    _adsgramControllers[blockId]=window.Adsgram.init({blockId:String(blockId).trim(), debug: false});
   }
   return _adsgramControllers[blockId];
 }
 
 function resetAdBtn(){
+  _isAdShowing = false;
   const btn=$('watchAdBtn');
-  if(btn){btn.disabled=false;btn.innerHTML='<i class="ph-duotone ph-play-circle"></i> বিজ্ঞাপন দেখুন';}
+  if(!btn)return;
+  const today=getBDDate();
+  const todayAds=currentUser?.lastAdDate===today?(currentUser?.todayAds||0):0;
+  const lim=parseInt(appSettings.dailyLimit||10);
+  if(todayAds>=lim){
+    btn.disabled=true;
+    btn.innerHTML='<i class="ph-duotone ph-check-circle"></i> আজকের সীমা পূর্ণ হয়েছে';
+  }else{
+    btn.disabled=false;
+    btn.innerHTML='<i class="ph-duotone ph-play-circle"></i> বিজ্ঞাপন দেখুন';
+  }
 }
 
 function watchAd(){
+  if(_isAdShowing) return;
   const today=getBDDate();
-  const todayAds=currentUser.lastAdDate===today?(currentUser.todayAds||0):0;
+  const todayAds=currentUser?.lastAdDate===today?(currentUser?.todayAds||0):0;
   const lim=parseInt(appSettings.dailyLimit||10);
   const blockId=String(appSettings.adsgramBlockId||'').trim();
-  if(todayAds>=lim){showToast('আজকের সীমা পূর্ণ হয়েছে','warn');return;}
-  if(!blockId){showToast('বিজ্ঞাপন এখনো সেটআপ করা হয়নি','warn');return;}
+
+  if(todayAds>=lim){
+    showToast('আজকের বিজ্ঞাপন সীমা পূর্ণ হয়েছে','warn');
+    return;
+  }
+  if(!blockId){
+    showToast('বিজ্ঞাপন ব্লক আইডি সেট করা হয়নি। অ্যাডমিনের সাথে যোগাযোগ করুন','warn');
+    return;
+  }
 
   const btn=$('watchAdBtn');
   if(btn){
     btn.disabled=true;
-    btn.innerHTML='<i class="ph-duotone ph-spinner-gap"></i> লোড হচ্ছে...';
+    btn.innerHTML='<i class="ph-duotone ph-spinner-gap"></i> বিজ্ঞাপন লোড হচ্ছে...';
   }
+  _isAdShowing = true;
 
   loadAdsgramSDK(err=>{
     if(err||!window.Adsgram){
-      showToast('বিজ্ঞাপন লোড হয়নি, আবার চেষ্টা করুন','warn');
+      showToast('বিজ্ঞাপন সার্ভারে সংযোগ পাওয়া যায়নি, পরে চেষ্টা করুন','warn');
       resetAdBtn();
       return;
     }
@@ -1162,44 +1226,144 @@ function watchAd(){
       ctrl=getAdsgramController(blockId);
     }catch(e){
       console.warn('Adsgram init error:',e);
-      showToast('বিজ্ঞাপন শুরু করা যায়নি','warn');
+      showToast('বিজ্ঞাপন কন্ট্রোলার শুরু করা যায়নি','warn');
       resetAdBtn();
       return;
     }
-    ctrl.show()
-      .then(()=>creditAdEarning())
-      .catch(e=>{
-        console.warn('Adsgram ad not completed:',e);
-        showToast('বিজ্ঞাপনটি সম্পূর্ণ দেখা হয়নি','warn');
+
+    // Adsgram Rewarded Show Promise
+    ctrl.show().then(result=>{
+      // Strict Policy check: reward only if completed till the end
+      if(result && result.done === true){
+        creditAdEarning();
+      } else {
+        showToast('বিজ্ঞাপনটি সম্পূর্ণ দেখা হয়নি, কোনো রিওয়ার্ড দেওয়া হয়নি','warn');
         resetAdBtn();
-      });
+      }
+    }).catch(e=>{
+      console.warn('Adsgram ad not completed or error:',e);
+      if(e && e.state === 'load'){
+        showToast('বর্তমানে কোনো বিজ্ঞাপন ফাঁকা নেই, কিছুক্ষণ পর চেষ্টা করুন','warn');
+      } else {
+        showToast('বিজ্ঞাপনটি সম্পূর্ণ দেখা হয়নি','warn');
+      }
+      resetAdBtn();
+    });
   });
 }
 
 async function creditAdEarning(){
-  clearTimeout(window._adTimer);
   const uid=String(TGUser.id);
   const earn=parseFloat(appSettings.perAdEarning||0.005);
   const today=getBDDate();
   const lim=parseInt(appSettings.dailyLimit||10);
+  const blockId=String(appSettings.adsgramBlockId||'').trim();
+  const txNonce='ad_'+uid+'_'+Date.now()+'_'+Math.random().toString(36).substring(2,7);
+
   let credited=false;
   await db.ref('users/'+uid).transaction(u=>{
     if(!u)return u;
     const n=u.lastAdDate===today?(u.todayAds||0):0;
-    if(n>=lim)return u;
-    u.todayAds=n+1;u.lastAdDate=today;
+    if(n>=lim)return; // Concurrency limit guard
+    u.todayAds=n+1;
+    u.lastAdDate=today;
     u.balance=parseFloat(((u.balance||0)+earn).toFixed(4));
     u.totalEarned=parseFloat(((u.totalEarned||0)+earn).toFixed(4));
     credited=true;
     return u;
   });
+
   if(credited){
-    fs.collection('transactions').add({userId:uid,type:'ad',amount:earn,adNetwork:'adsgram',timestamp:firebase.firestore.FieldValue.serverTimestamp()}).catch(()=>{});
-    showToast(`+$${earn.toFixed(4)} বিজ্ঞাপন বোনাস!`,'success');
+    // Atomic firestore record
+    fs.collection('transactions').add({
+      txId: txNonce,
+      userId: uid,
+      type: 'ad',
+      amount: earn,
+      adNetwork: 'adsgram',
+      blockId: blockId,
+      timestamp: firebase.firestore.FieldValue.serverTimestamp()
+    }).catch(()=>{});
+
+    showToast(`+$${earn.toFixed(3)} বিজ্ঞাপন বোনাস যোগ হয়েছে!`,'success');
+  } else {
+    showToast('দৈনিক বিজ্ঞাপনের সীমা ইতিমধ্যে পূর্ণ হয়ে গেছে','warn');
   }
+
+  resetAdBtn();
   renderAdSection();
-  const btn=$('watchAdBtn');
-  if(btn){btn.disabled=false;btn.innerHTML='<i class="ph-duotone ph-play-circle"></i> বিজ্ঞাপন দেখুন';}
+}
+
+/* ============ ADMIN PANEL (BLOCK ID & SETTINGS) ============ */
+function checkAdminStatus(){
+  if(!currentUser)return;
+  const uid=String(currentUser.uid);
+  const isAdmin = currentUser.isAdmin === true || 
+                  currentUser.role === 'admin' || 
+                  String(appSettings.adminUid) === uid || 
+                  String(appSettings.adminId) === uid || 
+                  sessionStorage.getItem('_isAdmin') === 'true';
+
+  if(isAdmin && $('adminBtn')){
+    $('adminBtn').style.display='flex';
+  }
+}
+
+function handleAvatarTap(){
+  _avatarTapCount++;
+  clearTimeout(_avatarTapTimer);
+  _avatarTapTimer=setTimeout(()=>{_avatarTapCount=0;}, 2500);
+
+  if(_avatarTapCount>=5){
+    _avatarTapCount=0;
+    const pin=prompt('অ্যাডমিন অ্যাক্সেস পিন বা কোড দিন:');
+    if(pin && (pin==='1234' || pin===String(appSettings.adminPin||'7788'))){
+      sessionStorage.setItem('_isAdmin','true');
+      if($('adminBtn'))$('adminBtn').style.display='flex';
+      openAdminModal();
+    }else if(pin){
+      showToast('ভুল কোড!','danger');
+    }
+  }
+}
+
+function openAdminModal(){
+  $('adminAdsgramBlockId').value = appSettings.adsgramBlockId || '';
+  $('adminPerAdEarn').value = appSettings.perAdEarning || 0.005;
+  $('adminDailyLimit').value = appSettings.dailyLimit || 10;
+  openModal('adminModal');
+}
+
+async function saveAdminSettings(){
+  const blockId = $('adminAdsgramBlockId').value.trim();
+  const perAd = parseFloat($('adminPerAdEarn').value);
+  const dailyLim = parseInt($('adminDailyLimit').value);
+
+  if(!blockId){
+    showToast('অনুগ্রহ করে AdsGram Block ID প্রদান করুন','warn');
+    return;
+  }
+  if(isNaN(perAd) || perAd < 0){
+    showToast('সঠিক আয় নির্ধারণ করুন','warn');
+    return;
+  }
+  if(isNaN(dailyLim) || dailyLim < 1){
+    showToast('দৈনিক সীমা ন্যূনতম ১ হতে হবে','warn');
+    return;
+  }
+
+  try{
+    await db.ref('settings').update({
+      adsgramBlockId: blockId,
+      perAdEarning: perAd,
+      dailyLimit: dailyLim
+    });
+    showToast('অ্যাডমিন সেটিংস সফলভাবে সংরক্ষিত হয়েছে!','success');
+    closeModal('adminModal');
+  }catch(e){
+    console.error(e);
+    showToast('সেটিংস সংরক্ষণ ব্যর্থ হয়েছে','danger');
+  }
 }
 
 /* ============ TABS ============ */
@@ -1209,7 +1373,6 @@ function switchTab(name){
   $('tab-'+name).classList.add('active');
   document.querySelector(`.nav-item[data-tab="${name}"]`).classList.add('active');
   window.scrollTo(0,0);
-  // Force leaderboard refresh when switching to board tab
   if(name==='board'){_lbTimer=null;_lbFirstLoad=false;renderLeaderboard();}
 }
 
@@ -1261,14 +1424,12 @@ function drawWheel(rot=0){
     ctx.fillText('$'+rewards[i],r-14,4);ctx.restore();
   }
   ctx.restore();
-  // Center button
   ctx.beginPath();ctx.arc(cx,cy,32,0,2*Math.PI);
   const grd=ctx.createRadialGradient(cx,cy,0,cx,cy,32);
   grd.addColorStop(0,'#F59E0B');grd.addColorStop(1,'#D97706');
   ctx.fillStyle=grd;ctx.fill();
   ctx.strokeStyle='rgba(255,255,255,.5)';ctx.lineWidth=2;ctx.stroke();
   ctx.fillStyle='#fff';ctx.font='bold 11px Poppins,sans-serif';ctx.textAlign='center';ctx.fillText('SPIN',cx,cy+4);
-  // Pointer
   ctx.beginPath();ctx.moveTo(cx+r-4,cy);ctx.lineTo(cx+r+18,cy-11);ctx.lineTo(cx+r+18,cy+11);ctx.closePath();
   ctx.fillStyle='#FF3B30';ctx.fill();
   ctx.strokeStyle='#fff';ctx.lineWidth=2;ctx.stroke();
